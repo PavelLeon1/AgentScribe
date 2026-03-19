@@ -1,0 +1,46 @@
+# engines/base_engine.py
+from abc import ABC, abstractmethod
+
+
+class BaseEngine(ABC):
+    """
+    Абстрактный базовый класс для всех движков транскрипции.
+    Каждый движок реализует только один метод: transcribe().
+    """
+
+    def __init__(self, config: dict):
+        self.config = config
+        self.tr = config.get("transcription", {})  # удобный алиас
+
+    @abstractmethod
+    def transcribe(self, audio_path: str, language: str | None = None) -> list[dict]:
+        """
+        Транскрибировать аудиофайл.
+
+        Args:
+            audio_path: путь к WAV файлу (16kHz, mono)
+            language:   "ru", "en", ... или None (автоопределение)
+
+        Returns:
+            list of dicts:
+            [
+              {
+                "start":      0.0,    # float, секунды
+                "end":        3.52,   # float, секунды
+                "text":       "...",  # str, текст сегмента
+                "confidence": 0.94,  # float, 0.0–1.0
+                "speaker":    None   # str | None, ID спикера
+              },
+              ...
+            ]
+
+        Raises:
+            RuntimeError: при любой ошибке транскрипции
+        """
+
+    def get_engine_info(self) -> dict:
+        """Информация о движке для записи в transcript_raw.json."""
+        return {
+            "engine": self.__class__.__name__,
+            "model": self.tr.get("model_size", "unknown"),
+        }

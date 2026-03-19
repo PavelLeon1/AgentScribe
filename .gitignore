@@ -92,6 +92,7 @@ test*.html
 *.bak
 *.orig
 *.swp
+*.mp4
 *~
 
 

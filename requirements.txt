@@ -1,0 +1,11 @@
+# Обязательные
+ffmpeg-python>=0.2.0
+PyYAML>=6.0
+soundfile>=0.12.0
+
+# Локальный движок
+faster-whisper>=1.0.3
+
+# Разработка
+pytest>=8.2.0
+ruff>=0.4.0
