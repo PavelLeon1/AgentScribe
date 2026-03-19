@@ -47,12 +47,13 @@ class GroqWhisperEngine(BaseEngine):
 
     def _transcribe_single(self, audio_path, language):
         """Транскрипция одного файла."""
-        response = self.client.audio.transcriptions.create(
-            model=self.model,
-            file=open(audio_path, "rb"),
-            language=language,
-            response_format="verbose_json",
-        )
+        with open(audio_path, "rb") as f:
+            response = self.client.audio.transcriptions.create(
+                model=self.model,
+                file=f,
+                language=language,
+                response_format="verbose_json",
+            )
 
         result = []
         for seg in response.segments:
@@ -108,24 +109,6 @@ class GroqWhisperEngine(BaseEngine):
                 os.unlink(temp_path)
 
         return self._deduplicate_segments(all_segments)
-
-    def _deduplicate_segments(self, segments):
-        """Удалить дубликаты в overlap зонах."""
-        if not segments:
-            return []
-
-        segments.sort(key=lambda s: s["start"])
-        result = []
-        seen_texts = set()
-
-        for seg in segments:
-            text_key = seg["text"].strip().lower()
-            if text_key in seen_texts:
-                continue
-            seen_texts.add(text_key)
-            result.append(seg)
-
-        return result
 
     def get_engine_info(self) -> dict:
         return {

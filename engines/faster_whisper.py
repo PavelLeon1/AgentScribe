@@ -22,11 +22,11 @@ class FasterWhisperEngine(BaseEngine):
     def model(self):
         """Lazy-load: создать модель при первом обращении, переиспользовать далее."""
         key = f"{self.model_size}:{self.device}"
-        if self._model is None or self._model_key != key:
+        if FasterWhisperEngine._model is None or FasterWhisperEngine._model_key != key:
             from faster_whisper import WhisperModel
-            self._model = WhisperModel(self.model_size, device=self.device)
-            self._model_key = key
-        return self._model
+            FasterWhisperEngine._model = WhisperModel(self.model_size, device=self.device)
+            FasterWhisperEngine._model_key = key
+        return FasterWhisperEngine._model
 
     def transcribe(self, audio_path, language=None):
         """
@@ -41,7 +41,9 @@ class FasterWhisperEngine(BaseEngine):
         try:
             probe = ffmpeg.probe(audio_path)
             duration = float(probe["format"].get("duration", 0))
-        except Exception:
+        except Exception as e:
+            import sys
+            print(f"FasterWhisper: ошибка получения длительности аудио: {e}", file=sys.stderr)
             duration = 0
 
         # Если длиннее chunk_mins — chunking
@@ -143,29 +145,6 @@ class FasterWhisperEngine(BaseEngine):
 
         # Дедупликация в overlap зонах
         return self._deduplicate_segments(all_segments)
-
-    def _deduplicate_segments(self, segments):
-        """
-        Удалить дубликаты в overlap зонах.
-        Сравнивать текст через strip().lower().
-        """
-        if not segments:
-            return []
-
-        # Сортировать по start
-        segments.sort(key=lambda s: s["start"])
-
-        result = []
-        seen_texts = set()
-
-        for seg in segments:
-            text_key = seg["text"].strip().lower()
-            if text_key in seen_texts:
-                continue
-            seen_texts.add(text_key)
-            result.append(seg)
-
-        return result
 
     def get_engine_info(self) -> dict:
         return {

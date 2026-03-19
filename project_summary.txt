@@ -143,6 +143,27 @@ class BaseEngine(ABC):
             "model": self.tr.get("model_size", "unknown"),
         }
 
+    def _deduplicate_segments(self, segments: list[dict]) -> list[dict]:
+        """
+        Удалить дубликаты в overlap зонах.
+        Сравнивать текст через strip().lower().
+        """
+        if not segments:
+            return []
+
+        segments.sort(key=lambda s: s["start"])
+        result = []
+        seen_texts = set()
+
+        for seg in segments:
+            text_key = seg["text"].strip().lower()
+            if text_key in seen_texts:
+                continue
+            seen_texts.add(text_key)
+            result.append(seg)
+
+        return result
+
 
 ====================
 ФАЙЛ: .\engines\faster_whisper.py
@@ -172,11 +193,11 @@ class FasterWhisperEngine(BaseEngine):
     def model(self):
         """Lazy-load: создать модель при первом обращении, переиспользовать далее."""
         key = f"{self.model_size}:{self.device}"
-        if self._model is None or self._model_key != key:
+        if FasterWhisperEngine._model is None or FasterWhisperEngine._model_key != key:
             from faster_whisper import WhisperModel
-            self._model = WhisperModel(self.model_size, device=self.device)
-            self._model_key = key
-        return self._model
+            FasterWhisperEngine._model = WhisperModel(self.model_size, device=self.device)
+            FasterWhisperEngine._model_key = key
+        return FasterWhisperEngine._model
 
     def transcribe(self, audio_path, language=None):
         """
@@ -191,7 +212,9 @@ class FasterWhisperEngine(BaseEngine):
         try:
             probe = ffmpeg.probe(audio_path)
             duration = float(probe["format"].get("duration", 0))
-        except Exception:
+        except Exception as e:
+            import sys
+            print(f"FasterWhisper: ошибка получения длительности аудио: {e}", file=sys.stderr)
             duration = 0
 
         # Если длиннее chunk_mins — chunking
@@ -294,29 +317,6 @@ class FasterWhisperEngine(BaseEngine):
         # Дедупликация в overlap зонах
         return self._deduplicate_segments(all_segments)
 
-    def _deduplicate_segments(self, segments):
-        """
-        Удалить дубликаты в overlap зонах.
-        Сравнивать текст через strip().lower().
-        """
-        if not segments:
-            return []
-
-        # Сортировать по start
-        segments.sort(key=lambda s: s["start"])
-
-        result = []
-        seen_texts = set()
-
-        for seg in segments:
-            text_key = seg["text"].strip().lower()
-            if text_key in seen_texts:
-                continue
-            seen_texts.add(text_key)
-            result.append(seg)
-
-        return result
-
     def get_engine_info(self) -> dict:
         return {
             "engine": "faster_whisper",
@@ -378,12 +378,13 @@ class GroqWhisperEngine(BaseEngine):
 
     def _transcribe_single(self, audio_path, language):
         """Транскрипция одного файла."""
-        response = self.client.audio.transcriptions.create(
-            model=self.model,
-            file=open(audio_path, "rb"),
-            language=language,
-            response_format="verbose_json",
-        )
+        with open(audio_path, "rb") as f:
+            response = self.client.audio.transcriptions.create(
+                model=self.model,
+                file=f,
+                language=language,
+                response_format="verbose_json",
+            )
 
         result = []
         for seg in response.segments:
@@ -439,24 +440,6 @@ class GroqWhisperEngine(BaseEngine):
                 os.unlink(temp_path)
 
         return self._deduplicate_segments(all_segments)
-
-    def _deduplicate_segments(self, segments):
-        """Удалить дубликаты в overlap зонах."""
-        if not segments:
-            return []
-
-        segments.sort(key=lambda s: s["start"])
-        result = []
-        seen_texts = set()
-
-        for seg in segments:
-            text_key = seg["text"].strip().lower()
-            if text_key in seen_texts:
-                continue
-            seen_texts.add(text_key)
-            result.append(seg)
-
-        return result
 
     def get_engine_info(self) -> dict:
         return {
@@ -517,13 +500,14 @@ class OpenAIWhisperEngine(BaseEngine):
 
     def _transcribe_single(self, audio_path, language):
         """Транскрипция одного файла."""
-        response = self.client.audio.transcriptions.create(
-            model=self.model,
-            file=open(audio_path, "rb"),
-            language=language,
-            response_format="verbose_json",
-            timestamp_granularities=["segment"],
-        )
+        with open(audio_path, "rb") as f:
+            response = self.client.audio.transcriptions.create(
+                model=self.model,
+                file=f,
+                language=language,
+                response_format="verbose_json",
+                timestamp_granularities=["segment"],
+            )
 
         result = []
         for seg in response.segments:
@@ -583,24 +567,6 @@ class OpenAIWhisperEngine(BaseEngine):
 
         # Дедупликация
         return self._deduplicate_segments(all_segments)
-
-    def _deduplicate_segments(self, segments):
-        """Удалить дубликаты в overlap зонах."""
-        if not segments:
-            return []
-
-        segments.sort(key=lambda s: s["start"])
-        result = []
-        seen_texts = set()
-
-        for seg in segments:
-            text_key = seg["text"].strip().lower()
-            if text_key in seen_texts:
-                continue
-            seen_texts.add(text_key)
-            result.append(seg)
-
-        return result
 
     def get_engine_info(self) -> dict:
         return {
@@ -725,10 +691,44 @@ import sys
 from pathlib import Path
 
 
-def test_extract_audio_creates_wav(sample_wav, base_config):
-    """Тест извлечения аудио (в данном случае просто проверка WAV)."""
-    # sample_wav уже создан, проверим что он существует
-    assert Path(sample_wav).exists()
+def test_extract_audio_creates_wav(sample_wav, base_config, tmp_path):
+    """Тест извлечения аудио через subprocess."""
+    project_root = Path(__file__).parent.parent
+    python_executable = sys.executable
+    output_wav = str(tmp_path / "extracted.wav")
+
+    # Создать тестовое видео (MP4 с аудио)
+    test_video = str(tmp_path / "test_video.mp4")
+    subprocess.run([
+        "ffmpeg", "-y", "-f", "lavfi",
+        "-i", "sine=frequency=440:duration=3",
+        "-ar", "16000", "-ac", "1", test_video
+    ], check=True, capture_output=True)
+
+    result = subprocess.run([
+        python_executable, "-u", "tools/extract_audio.py",
+        test_video,
+        "--output", output_wav,
+        "--config", "config.yaml"
+    ], capture_output=True, text=True, cwd=str(project_root))
+
+    # Отладка: вывести ошибки
+    print(f"stdout: {result.stdout}")
+    print(f"stderr: {result.stderr}")
+    print(f"returncode: {result.returncode}")
+
+    # Проверка что subprocess успешен
+    assert result.returncode == 0, f"extract_audio failed. stderr: {result.stderr}"
+
+    # Проверка что WAV создан
+    assert Path(output_wav).exists(), f"WAV file not created. stderr: {result.stderr}"
+
+    # Проверка JSON вывода
+    output_json = json.loads(result.stdout)
+    assert "job_id" in output_json
+    assert "audio_path" in output_json
+    assert output_json["audio_path"] == output_wav
+    assert "duration_seconds" in output_json
 
 
 def test_transcribe_creates_json(sample_wav, base_config, tmp_path):

@@ -44,3 +44,24 @@ class BaseEngine(ABC):
             "engine": self.__class__.__name__,
             "model": self.tr.get("model_size", "unknown"),
         }
+
+    def _deduplicate_segments(self, segments: list[dict]) -> list[dict]:
+        """
+        Удалить дубликаты в overlap зонах.
+        Сравнивать текст через strip().lower().
+        """
+        if not segments:
+            return []
+
+        segments.sort(key=lambda s: s["start"])
+        result = []
+        seen_texts = set()
+
+        for seg in segments:
+            text_key = seg["text"].strip().lower()
+            if text_key in seen_texts:
+                continue
+            seen_texts.add(text_key)
+            result.append(seg)
+
+        return result
