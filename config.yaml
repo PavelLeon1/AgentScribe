@@ -3,10 +3,10 @@
 transcription:
   engine: faster_whisper
   model_size: large-v3        # tiny | base | small | medium | large-v3
-  device: auto                # auto | cpu | cuda
+  device: cuda                # auto | cpu | cuda
   beam_size: 5
   chunk_size_minutes: 10
-  language: ""                # "" = автоопределение; "ru", "en", ...
+  language: "ru"                # "" = автоопределение; "ru", "en", ...
   cloud_model: whisper-1      # для openai; для groq: whisper-large-v3-turbo
 
 # API ключи (лучше через переменные окружения)
